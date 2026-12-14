@@ -136,7 +136,16 @@ def focus_window(title_substring: str) -> dict[str, Any]:
     hwnd, title = matched[0]
     if win32gui.IsIconic(hwnd):
         win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
-    win32gui.SetForegroundWindow(hwnd)
+    try:
+        win32gui.SetForegroundWindow(hwnd)
+    except Exception:
+        # Windows restricts SetForegroundWindow from background processes;
+        # sending a benign ALT key press unlocks foreground switching.
+        user32 = ctypes.windll.user32
+        user32.keybd_event(0x12, 0, 0, 0)  # VK_MENU down
+        user32.keybd_event(0x12, 0, 2, 0)  # VK_MENU up
+        win32gui.ShowWindow(hwnd, win32con.SW_SHOW)
+        win32gui.SetForegroundWindow(hwnd)
     return {"focused": True, "title": title}
 
 
@@ -191,30 +200,24 @@ def smooth_drag_checked(
 
 
 def type_text_unicode(text: str, press_enter: bool, safety: SafetyController) -> None:
-    """Type Unicode/Japanese text reliably using clipboard paste and restore prior clipboard."""
+    """Type text reliably via clipboard paste (avoids Japanese/CJK IME mangling) and restore prior clipboard."""
     safety.assert_ready()
-    if text.isascii():
-        for ch in text:
-            safety.assert_ready()
-            pyautogui.write(ch, interval=0.0)
-            time.sleep(0.005)
-    else:
-        previous_clip = None
-        try:
-            previous_clip = pyperclip.paste()
-        except Exception:
-            pass
-        pyperclip.copy(text)
-        try:
-            safety.assert_ready()
-            pyautogui.hotkey("ctrl", "v")
-            safety.sleep_checked(0.08)
-        finally:
-            if previous_clip is not None:
-                try:
-                    pyperclip.copy(previous_clip)
-                except Exception:
-                    pass
+    previous_clip = None
+    try:
+        previous_clip = pyperclip.paste()
+    except Exception:
+        pass
+    pyperclip.copy(text)
+    try:
+        safety.assert_ready()
+        pyautogui.hotkey("ctrl", "v")
+        safety.sleep_checked(0.08)
+    finally:
+        if previous_clip is not None:
+            try:
+                pyperclip.copy(previous_clip)
+            except Exception:
+                pass
 
     if press_enter:
         safety.assert_ready()
