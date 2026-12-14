@@ -12,6 +12,7 @@ from desktop_control_mcp.overlay import VisualOverlay
 from desktop_control_mcp.safety import EmergencyStopError, SafetyController
 from desktop_control_mcp.windows_ops import (
     capture_screenshot,
+    generate_curved_path,
     list_windows,
     validate_hotkey,
 )
@@ -88,10 +89,22 @@ def test_mcp_take_screenshot_tool_serialization() -> None:
     assert result is not None
 
 
+def test_generate_curved_path_arcs_and_clamps() -> None:
+    pts = generate_curved_path(100, 100, 700, 100, steps=30, screen_w=1920, screen_h=1080)
+    assert len(pts) == 30
+    assert pts[-1] == (700, 100)
+    # Midpoint must deviate from y=100 (curved arc) while staying in screen bounds
+    mid_y = pts[len(pts) // 2][1]
+    assert abs(mid_y - 100) > 10
+    assert all(0 <= x < 1920 and 0 <= y < 1080 for x, y in pts)
+
+
 def test_overlay_lifecycle_non_blocking() -> None:
     ov = VisualOverlay(enabled=True, idle_hide_seconds=0.3)
     try:
         ov.show_active("test click (100, 100)")
+        ov.update_cursor(200, 200)
+        ov.show_click(200, 200)
         time.sleep(0.15)
         st = ov.status()
         assert st["last_label"] == "test click (100, 100)"

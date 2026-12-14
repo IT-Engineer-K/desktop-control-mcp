@@ -105,11 +105,17 @@ def focus_window(title_substring: str) -> dict[str, Any]:
 
 
 @mcp.tool()
-def mouse_move(x: int, y: int, duration: float = 0.2) -> dict[str, Any]:
-    """Move the mouse cursor to actual screen coordinates (x, y). Press ESC at any time to stop."""
+def mouse_move(x: int, y: int, duration: float = 0.35) -> dict[str, Any]:
+    """Move the mouse cursor smoothly along a curve to (x, y). Press ESC at any time to stop."""
     cx, cy = _clamp_coords(x, y)
     overlay.show_active(f"move ({cx}, {cy})")
-    smooth_move_checked(cx, cy, max(0.0, min(duration, 3.0)), safety)
+    smooth_move_checked(
+        cx,
+        cy,
+        max(0.0, min(duration, 3.0)),
+        safety,
+        on_step=overlay.update_cursor,
+    )
     safety.log_action("mouse_move", {"x": cx, "y": cy})
     return {"x": cx, "y": cy}
 
@@ -120,16 +126,23 @@ def mouse_click(
     y: int,
     button: str = "left",
     clicks: int = 1,
-    move_duration: float = 0.15,
+    move_duration: float = 0.3,
 ) -> dict[str, Any]:
-    """Move to (x, y) and click. button: 'left' | 'right' | 'middle'. Press ESC to emergency stop."""
+    """Move smoothly along a curve to (x, y) and click. button: 'left' | 'right' | 'middle'."""
     if button not in {"left", "right", "middle"}:
         raise ValueError("button must be 'left', 'right', or 'middle'.")
     clicks = max(1, min(int(clicks), 3))
     cx, cy = _clamp_coords(x, y)
     overlay.show_active(f"{button} click ({cx}, {cy})")
-    smooth_move_checked(cx, cy, max(0.0, min(move_duration, 2.0)), safety)
+    smooth_move_checked(
+        cx,
+        cy,
+        max(0.0, min(move_duration, 2.0)),
+        safety,
+        on_step=overlay.update_cursor,
+    )
     safety.assert_ready()
+    overlay.show_click(cx, cy)
     pyautogui.click(x=cx, y=cy, clicks=clicks, button=button)
     safety.log_action("mouse_click", {"x": cx, "y": cy, "button": button, "clicks": clicks})
     return {"x": cx, "y": cy, "button": button, "clicks": clicks}
@@ -141,16 +154,25 @@ def mouse_drag(
     start_y: int,
     end_x: int,
     end_y: int,
-    duration: float = 0.3,
+    duration: float = 0.4,
     button: str = "left",
 ) -> dict[str, Any]:
-    """Drag from (start_x, start_y) to (end_x, end_y). Releases mouse immediately if ESC is pressed."""
+    """Drag smoothly along a curve from (start_x, start_y) to (end_x, end_y)."""
     if button not in {"left", "right", "middle"}:
         raise ValueError("button must be 'left', 'right', or 'middle'.")
     sx, sy = _clamp_coords(start_x, start_y)
     ex, ey = _clamp_coords(end_x, end_y)
     overlay.show_active(f"drag ({sx},{sy})->({ex},{ey})")
-    smooth_drag_checked(sx, sy, ex, ey, max(0.05, min(duration, 3.0)), button, safety)
+    smooth_drag_checked(
+        sx,
+        sy,
+        ex,
+        ey,
+        max(0.08, min(duration, 3.0)),
+        button,
+        safety,
+        on_step=overlay.update_cursor,
+    )
     safety.log_action(
         "mouse_drag",
         {"start_x": sx, "start_y": sy, "end_x": ex, "end_y": ey, "button": button},
@@ -165,7 +187,7 @@ def mouse_scroll(clicks: int, x: int | None = None, y: int | None = None) -> dic
     if x is not None and y is not None:
         cx, cy = _clamp_coords(x, y)
         overlay.show_active(f"scroll {clicks} @ ({cx},{cy})")
-        smooth_move_checked(cx, cy, 0.1, safety)
+        smooth_move_checked(cx, cy, 0.2, safety, on_step=overlay.update_cursor)
         pyautogui.scroll(int(clicks), x=cx, y=cy)
     else:
         overlay.show_active(f"scroll {clicks}")

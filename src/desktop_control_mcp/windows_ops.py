@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import ctypes
 import io
+import math
 import sys
 import time
-from typing import Any
+from typing import Any, Callable
 
 import mss
 import pyautogui
@@ -149,26 +150,75 @@ def focus_window(title_substring: str) -> dict[str, Any]:
     return {"focused": True, "title": title}
 
 
+def generate_curved_path(
+    start_x: int,
+    start_y: int,
+    end_x: int,
+    end_y: int,
+    steps: int,
+    screen_w: int,
+    screen_h: int,
+) -> list[tuple[int, int]]:
+    """Generate a smooth quadratic Bezier arc with smootherstep easing between two points."""
+    steps = max(1, steps)
+    dx = end_x - start_x
+    dy = end_y - start_y
+    dist = math.hypot(dx, dy)
+
+    if dist < 12.0 or steps == 1:
+        return [(end_x, end_y)]
+
+    # Gentle perpendicular arc proportional to distance (capped for predictability)
+    arc_mag = min(90.0, dist * 0.18)
+    # Alternate arc side gently based on travel direction so motion feels organic
+    sign = 1.0 if (dx + dy) >= 0 else -1.0
+    nx = -dy / dist
+    ny = dx / dist
+
+    ctrl_x = (start_x + end_x) * 0.5 + nx * arc_mag * sign
+    ctrl_y = (start_y + end_y) * 0.5 + ny * arc_mag * sign
+    ctrl_x = max(0.0, min(ctrl_x, float(screen_w - 1)))
+    ctrl_y = max(0.0, min(ctrl_y, float(screen_h - 1)))
+
+    points: list[tuple[int, int]] = []
+    for i in range(1, steps + 1):
+        u = i / float(steps)
+        # Smootherstep ease-in-out: 6u^5 - 15u^4 + 10u^3
+        t = u * u * u * (u * (u * 6.0 - 15.0) + 10.0)
+        inv = 1.0 - t
+        px = inv * inv * start_x + 2.0 * inv * t * ctrl_x + t * t * end_x
+        py = inv * inv * start_y + 2.0 * inv * t * ctrl_y + t * t * end_y
+        ix = max(0, min(int(round(px)), screen_w - 1))
+        iy = max(0, min(int(round(py)), screen_h - 1))
+        points.append((ix, iy))
+
+    points[-1] = (end_x, end_y)
+    return points
+
+
 def smooth_move_checked(
     x: int,
     y: int,
     duration: float,
     safety: SafetyController,
+    on_step: Callable[[int, int], None] | None = None,
 ) -> None:
-    """Move mouse cursor in small steps while checking ESC on every step."""
+    """Move mouse cursor smoothly along a curved arc while checking ESC on every step."""
     safety.assert_ready()
     start_x, start_y = pyautogui.position()
-    steps = max(1, int(max(0.0, duration) / 0.02))
-    step_delay = duration / steps if duration > 0 else 0.0
+    screen_w, screen_h = get_screen_size()
+    effective_duration = max(0.0, duration)
+    steps = max(1, int(effective_duration / 0.01)) if effective_duration > 0 else 1
+    path = generate_curved_path(int(start_x), int(start_y), x, y, steps, screen_w, screen_h)
+    step_delay = effective_duration / len(path) if effective_duration > 0 else 0.0
 
-    for i in range(1, steps + 1):
+    for cur_x, cur_y in path:
         safety.assert_ready()
-        ratio = i / steps
-        cur_x = int(round(start_x + (x - start_x) * ratio))
-        cur_y = int(round(start_y + (y - start_y) * ratio))
         pyautogui.moveTo(cur_x, cur_y)
+        if on_step is not None:
+            on_step(cur_x, cur_y)
         if step_delay > 0:
-            safety.sleep_checked(step_delay)
+            safety.sleep_checked(step_delay, step=0.01)
 
 
 def smooth_drag_checked(
@@ -179,22 +229,24 @@ def smooth_drag_checked(
     duration: float,
     button: str,
     safety: SafetyController,
+    on_step: Callable[[int, int], None] | None = None,
 ) -> None:
-    """Drag mouse from start to end while releasing button immediately if ESC is pressed."""
-    smooth_move_checked(start_x, start_y, 0.1, safety)
+    """Drag mouse smoothly along a curve while releasing button immediately if ESC is pressed."""
+    smooth_move_checked(start_x, start_y, 0.2, safety, on_step=on_step)
     safety.assert_ready()
     pyautogui.mouseDown(x=start_x, y=start_y, button=button)
     try:
-        steps = max(1, int(max(0.05, duration) / 0.02))
-        step_delay = duration / steps if duration > 0 else 0.0
-        for i in range(1, steps + 1):
+        screen_w, screen_h = get_screen_size()
+        effective_duration = max(0.08, duration)
+        steps = max(1, int(effective_duration / 0.01))
+        path = generate_curved_path(start_x, start_y, end_x, end_y, steps, screen_w, screen_h)
+        step_delay = effective_duration / len(path)
+        for cur_x, cur_y in path:
             safety.assert_ready()
-            ratio = i / steps
-            cur_x = int(round(start_x + (end_x - start_x) * ratio))
-            cur_y = int(round(start_y + (end_y - start_y) * ratio))
             pyautogui.moveTo(cur_x, cur_y)
-            if step_delay > 0:
-                safety.sleep_checked(step_delay)
+            if on_step is not None:
+                on_step(cur_x, cur_y)
+            safety.sleep_checked(step_delay, step=0.01)
     finally:
         pyautogui.mouseUp(button=button)
 
