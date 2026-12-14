@@ -14,6 +14,8 @@ from desktop_control_mcp.windows_ops import (
     capture_screenshot,
     generate_curved_path,
     list_windows,
+    smooth_drag_checked,
+    smooth_move_checked,
     validate_hotkey,
 )
 
@@ -103,6 +105,7 @@ def test_overlay_lifecycle_non_blocking() -> None:
     ov = VisualOverlay(enabled=True, idle_hide_seconds=0.3)
     try:
         ov.show_active("test click (100, 100)")
+        ov.reset_trail()
         ov.update_cursor(200, 200)
         ov.show_click(200, 200)
         time.sleep(0.15)
@@ -113,3 +116,83 @@ def test_overlay_lifecycle_non_blocking() -> None:
         ov.hide()
     finally:
         ov.close()
+
+
+def test_smooth_move_aborts_mid_path_on_esc(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import desktop_control_mcp.windows_ops as wops
+
+    moved_points: list[tuple[int, int]] = []
+    esc_state = {"pressed": False}
+
+    monkeypatch.setattr(wops.pyautogui, "position", lambda: (100, 100))
+    monkeypatch.setattr(wops, "get_screen_size", lambda: (1920, 1080))
+
+    def fake_move(x: int, y: int) -> None:
+        moved_points.append((x, y))
+        if len(moved_points) >= 3:
+            esc_state["pressed"] = True
+
+    monkeypatch.setattr(wops.pyautogui, "moveTo", fake_move)
+
+    safety = SafetyController(
+        log_path=tmp_path / "audit.jsonl",
+        poll_interval=0.05,
+        esc_checker=lambda: esc_state["pressed"],
+    )
+    try:
+        with pytest.raises(EmergencyStopError):
+            smooth_move_checked(900, 500, duration=0.3, safety=safety)
+        assert 3 <= len(moved_points) < 25
+        assert moved_points[-1] != (900, 500)
+    finally:
+        safety.close()
+
+
+def test_smooth_drag_releases_mouse_up_on_esc(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import desktop_control_mcp.windows_ops as wops
+
+    events: list[str] = []
+    esc_state = {"pressed": False}
+    drag_steps = {"count": 0}
+
+    monkeypatch.setattr(wops.pyautogui, "position", lambda: (100, 100))
+    monkeypatch.setattr(wops, "get_screen_size", lambda: (1920, 1080))
+    monkeypatch.setattr(wops.pyautogui, "mouseDown", lambda **kwargs: events.append("down"))
+    monkeypatch.setattr(wops.pyautogui, "mouseUp", lambda **kwargs: events.append("up"))
+
+    def fake_move(x: int, y: int) -> None:
+        if "down" in events:
+            drag_steps["count"] += 1
+            if drag_steps["count"] >= 2:
+                esc_state["pressed"] = True
+
+    monkeypatch.setattr(wops.pyautogui, "moveTo", fake_move)
+
+    safety = SafetyController(
+        log_path=tmp_path / "audit.jsonl",
+        poll_interval=0.05,
+        esc_checker=lambda: esc_state["pressed"],
+    )
+    try:
+        with pytest.raises(EmergencyStopError):
+            smooth_drag_checked(100, 100, 800, 500, duration=0.3, button="left", safety=safety)
+        assert events == ["down", "up"]
+    finally:
+        safety.close()
+
+
+def test_coord_resolution_and_failsafe_margin(monkeypatch: pytest.MonkeyPatch) -> None:
+    from desktop_control_mcp import server
+
+    monkeypatch.setattr(server, "get_screen_size", lambda: (1920, 1080))
+    # Corners stay inside FailSafe margin (2..1917, 2..1077)
+    assert server._clamp_coords(0, 0) == (2, 2)
+    assert server._clamp_coords(1919, 1079) == (1917, 1077)
+
+    # Screenshot coordinate scaling
+    monkeypatch.setattr(server, "_last_screenshot_meta", {"scale_factor": 1280 / 1920})
+    assert server._resolve_coords(640, 360, coord_space="screenshot") == (960, 540)
+
+    # Invalid coord_space rejected
+    with pytest.raises(ValueError):
+        server._resolve_coords(100, 100, coord_space="invalid")

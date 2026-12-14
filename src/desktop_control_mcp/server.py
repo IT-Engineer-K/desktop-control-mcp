@@ -35,12 +35,32 @@ atexit.register(safety.close)
 
 mcp = FastMCP("desktop-control-mcp")
 
+_last_screenshot_meta: dict[str, Any] | None = None
+FAILSAFE_MARGIN = 2
+
 
 def _clamp_coords(x: int, y: int) -> tuple[int, int]:
     w, h = get_screen_size()
-    cx = max(0, min(int(x), w - 1))
-    cy = max(0, min(int(y), h - 1))
+    margin_x = FAILSAFE_MARGIN if w > FAILSAFE_MARGIN * 2 else 0
+    margin_y = FAILSAFE_MARGIN if h > FAILSAFE_MARGIN * 2 else 0
+    cx = max(margin_x, min(int(x), w - 1 - margin_x))
+    cy = max(margin_y, min(int(y), h - 1 - margin_y))
     return cx, cy
+
+
+def _resolve_coords(x: int, y: int, coord_space: str = "screen") -> tuple[int, int]:
+    if coord_space == "screen":
+        return _clamp_coords(x, y)
+    if coord_space == "screenshot":
+        if _last_screenshot_meta is None:
+            raise ValueError(
+                "No screenshot metadata available. Call take_screenshot() before using coord_space='screenshot'."
+            )
+        scale = float(_last_screenshot_meta.get("scale_factor", 1.0))
+        if scale <= 0:
+            scale = 1.0
+        return _clamp_coords(int(round(x / scale)), int(round(y / scale)))
+    raise ValueError("coord_space must be 'screen' or 'screenshot'.")
 
 
 @mcp.tool()
@@ -68,8 +88,10 @@ def resume_control() -> dict[str, Any]:
 
 @mcp.tool()
 def take_screenshot(max_width: int = 1280) -> list[ImageContent | TextContent]:
-    """Capture the primary desktop screen and return an image plus actual screen coordinate metadata."""
+    """Capture the primary desktop screen and return an image plus coordinate metadata."""
+    global _last_screenshot_meta
     png_bytes, meta = capture_screenshot(max_width=max_width)
+    _last_screenshot_meta = meta
     safety.log_action("take_screenshot", meta)
     b64_png = base64.b64encode(png_bytes).decode("ascii")
     return [
@@ -80,7 +102,8 @@ def take_screenshot(max_width: int = 1280) -> list[ImageContent | TextContent]:
                 f"Screen: {meta['screen_width']}x{meta['screen_height']} "
                 f"(returned image: {meta['image_width']}x{meta['image_height']}, "
                 f"scale={meta['scale_factor']}). "
-                "Pass actual screen coordinates (0..screen_width-1, 0..screen_height-1) to mouse tools."
+                "Use coord_space='screenshot' to pass coordinates directly from this image, "
+                "or coord_space='screen' for actual screen coordinates."
             ),
         ),
     ]
@@ -105,9 +128,10 @@ def focus_window(title_substring: str) -> dict[str, Any]:
 
 
 @mcp.tool()
-def mouse_move(x: int, y: int, duration: float = 0.35) -> dict[str, Any]:
-    """Move the mouse cursor smoothly along a curve to (x, y). Press ESC at any time to stop."""
-    cx, cy = _clamp_coords(x, y)
+def mouse_move(x: int, y: int, duration: float = 0.35, coord_space: str = "screen") -> dict[str, Any]:
+    """Move the mouse cursor smoothly along a curve to (x, y). coord_space: 'screen' | 'screenshot'."""
+    cx, cy = _resolve_coords(x, y, coord_space=coord_space)
+    overlay.reset_trail()
     overlay.show_active(f"move ({cx}, {cy})")
     smooth_move_checked(
         cx,
@@ -116,7 +140,7 @@ def mouse_move(x: int, y: int, duration: float = 0.35) -> dict[str, Any]:
         safety,
         on_step=overlay.update_cursor,
     )
-    safety.log_action("mouse_move", {"x": cx, "y": cy})
+    safety.log_action("mouse_move", {"x": cx, "y": cy, "coord_space": coord_space})
     return {"x": cx, "y": cy}
 
 
@@ -127,12 +151,14 @@ def mouse_click(
     button: str = "left",
     clicks: int = 1,
     move_duration: float = 0.3,
+    coord_space: str = "screen",
 ) -> dict[str, Any]:
-    """Move smoothly along a curve to (x, y) and click. button: 'left' | 'right' | 'middle'."""
+    """Move smoothly along a curve to (x, y) and click. coord_space: 'screen' | 'screenshot'."""
     if button not in {"left", "right", "middle"}:
         raise ValueError("button must be 'left', 'right', or 'middle'.")
     clicks = max(1, min(int(clicks), 3))
-    cx, cy = _clamp_coords(x, y)
+    cx, cy = _resolve_coords(x, y, coord_space=coord_space)
+    overlay.reset_trail()
     overlay.show_active(f"{button} click ({cx}, {cy})")
     smooth_move_checked(
         cx,
@@ -144,7 +170,10 @@ def mouse_click(
     safety.assert_ready()
     overlay.show_click(cx, cy)
     pyautogui.click(x=cx, y=cy, clicks=clicks, button=button)
-    safety.log_action("mouse_click", {"x": cx, "y": cy, "button": button, "clicks": clicks})
+    safety.log_action(
+        "mouse_click",
+        {"x": cx, "y": cy, "button": button, "clicks": clicks, "coord_space": coord_space},
+    )
     return {"x": cx, "y": cy, "button": button, "clicks": clicks}
 
 
@@ -156,12 +185,14 @@ def mouse_drag(
     end_y: int,
     duration: float = 0.4,
     button: str = "left",
+    coord_space: str = "screen",
 ) -> dict[str, Any]:
     """Drag smoothly along a curve from (start_x, start_y) to (end_x, end_y)."""
     if button not in {"left", "right", "middle"}:
         raise ValueError("button must be 'left', 'right', or 'middle'.")
-    sx, sy = _clamp_coords(start_x, start_y)
-    ex, ey = _clamp_coords(end_x, end_y)
+    sx, sy = _resolve_coords(start_x, start_y, coord_space=coord_space)
+    ex, ey = _resolve_coords(end_x, end_y, coord_space=coord_space)
+    overlay.reset_trail()
     overlay.show_active(f"drag ({sx},{sy})->({ex},{ey})")
     smooth_drag_checked(
         sx,
@@ -175,25 +206,39 @@ def mouse_drag(
     )
     safety.log_action(
         "mouse_drag",
-        {"start_x": sx, "start_y": sy, "end_x": ex, "end_y": ey, "button": button},
+        {
+            "start_x": sx,
+            "start_y": sy,
+            "end_x": ex,
+            "end_y": ey,
+            "button": button,
+            "coord_space": coord_space,
+        },
     )
     return {"start_x": sx, "start_y": sy, "end_x": ex, "end_y": ey}
 
 
 @mcp.tool()
-def mouse_scroll(clicks: int, x: int | None = None, y: int | None = None) -> dict[str, Any]:
+def mouse_scroll(
+    clicks: int,
+    x: int | None = None,
+    y: int | None = None,
+    coord_space: str = "screen",
+) -> dict[str, Any]:
     """Scroll vertically (positive = up, negative = down), optionally moving to (x, y) first."""
     safety.assert_ready()
     if x is not None and y is not None:
-        cx, cy = _clamp_coords(x, y)
+        cx, cy = _resolve_coords(x, y, coord_space=coord_space)
+        overlay.reset_trail()
         overlay.show_active(f"scroll {clicks} @ ({cx},{cy})")
         smooth_move_checked(cx, cy, 0.2, safety, on_step=overlay.update_cursor)
         pyautogui.scroll(int(clicks), x=cx, y=cy)
-    else:
-        overlay.show_active(f"scroll {clicks}")
-        pyautogui.scroll(int(clicks))
-    safety.log_action("mouse_scroll", {"clicks": int(clicks), "x": x, "y": y})
-    return {"clicks": int(clicks), "x": x, "y": y}
+        safety.log_action("mouse_scroll", {"clicks": int(clicks), "x": cx, "y": cy, "coord_space": coord_space})
+        return {"clicks": int(clicks), "x": cx, "y": cy}
+    overlay.show_active(f"scroll {clicks}")
+    pyautogui.scroll(int(clicks))
+    safety.log_action("mouse_scroll", {"clicks": int(clicks), "x": None, "y": None})
+    return {"clicks": int(clicks), "x": None, "y": None}
 
 
 @mcp.tool()

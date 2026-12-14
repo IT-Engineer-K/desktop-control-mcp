@@ -68,6 +68,10 @@ class VisualOverlay:
         if self._enabled:
             self._cmd_queue.put(("cursor", (int(x), int(y))))
 
+    def reset_trail(self) -> None:
+        if self._enabled:
+            self._cmd_queue.put(("reset_trail", None))
+
     def show_click(self, x: int, y: int) -> None:
         if self._enabled:
             self._cmd_queue.put(("click", (int(x), int(y))))
@@ -236,6 +240,9 @@ class VisualOverlay:
                         hide_at = time.monotonic() + self._idle_hide_seconds
                     elif cmd == "cursor":
                         latest_cursor = payload
+                    elif cmd == "reset_trail":
+                        trail_points.clear()
+                        canvas.itemconfig(trail_line, state="hidden")
                     elif cmd == "click":
                         cx, cy = payload
                         ripple_state.update({"active": True, "x": cx, "y": cy, "r": 12})

@@ -10,7 +10,7 @@ MCP 対応エージェント（Antigravity 等）に、画面の取得・ウィ�
   - `list_windows`: 表示中のウィンドウ一覧と座標を取得します。
   - `focus_window`: 指定したタイトルを含むウィンドウを前面に出します。
 - **マウス・キーボード操作**
-  - `mouse_move` / `mouse_click` / `mouse_drag` / `mouse_scroll`（ベジェ曲線＋イージングによる滑らかなカーブ移動に対応）
+  - `mouse_move` / `mouse_click` / `mouse_drag` / `mouse_scroll`（ベジェ曲線＋イージングによる滑らかなカーブ移動、`coord_space="screenshot"` による縮小スクショ座標の自動換算、画面四隅の FailSafe 誤爆防止マージンに対応）
   - `type_text`: 日本語を含むテキスト入力に対応します（日本語 IME の干渉を防ぐためクリップボード経由で `Ctrl+V` 入力し、元のテキストクリップボード内容を復元します）。
   - `press_hotkey`: キーの組み合わせを実行します（`Ctrl+Alt+Delete`・`Win+L` はブロックします）。
 - **状態確認・安全制御**
