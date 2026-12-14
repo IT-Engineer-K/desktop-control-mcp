@@ -1,7 +1,7 @@
 # desktop-control-mcp
 
 Windows 環境向けのデスクトップ GUI 操作 MCP サーバーです。  
-MCP 対応エージェント（Antigravity、Claude Code 等）に、画面の取得・ウィンドウ操作・マウス／キーボード入力ツールを提供します。
+MCP 対応エージェント（Antigravity 等）に、画面の取得・ウィンドウ操作・マウス／キーボード入力ツールを提供します。
 
 ## 主な機能
 
