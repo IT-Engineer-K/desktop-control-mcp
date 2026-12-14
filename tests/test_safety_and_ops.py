@@ -80,6 +80,14 @@ def test_capture_screenshot_and_list_windows() -> None:
     assert isinstance(windows, list)
 
 
+def test_mcp_take_screenshot_tool_serialization() -> None:
+    import asyncio
+    from desktop_control_mcp import server
+
+    result = asyncio.run(server.mcp.call_tool("take_screenshot", {"max_width": 640}))
+    assert result is not None
+
+
 def test_overlay_lifecycle_non_blocking() -> None:
     ov = VisualOverlay(enabled=True, idle_hide_seconds=0.3)
     try:

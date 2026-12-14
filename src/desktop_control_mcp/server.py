@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import atexit
+import base64
 import os
 from typing import Any
 
 import pyautogui
-from mcp.server.fastmcp import FastMCP, Image
+from mcp.server.fastmcp import FastMCP
+from mcp.types import ImageContent, TextContent
 
 from .overlay import VisualOverlay
 from .safety import EmergencyStopError, SafetyController
@@ -65,17 +67,21 @@ def resume_control() -> dict[str, Any]:
 
 
 @mcp.tool()
-def take_screenshot(max_width: int = 1280) -> list[Any]:
+def take_screenshot(max_width: int = 1280) -> list[ImageContent | TextContent]:
     """Capture the primary desktop screen and return an image plus actual screen coordinate metadata."""
     png_bytes, meta = capture_screenshot(max_width=max_width)
     safety.log_action("take_screenshot", meta)
+    b64_png = base64.b64encode(png_bytes).decode("ascii")
     return [
-        Image(data=png_bytes, format="png"),
-        (
-            f"Screen: {meta['screen_width']}x{meta['screen_height']} "
-            f"(returned image: {meta['image_width']}x{meta['image_height']}, "
-            f"scale={meta['scale_factor']}). "
-            "Pass actual screen coordinates (0..screen_width-1, 0..screen_height-1) to mouse tools."
+        ImageContent(type="image", data=b64_png, mimeType="image/png"),
+        TextContent(
+            type="text",
+            text=(
+                f"Screen: {meta['screen_width']}x{meta['screen_height']} "
+                f"(returned image: {meta['image_width']}x{meta['image_height']}, "
+                f"scale={meta['scale_factor']}). "
+                "Pass actual screen coordinates (0..screen_width-1, 0..screen_height-1) to mouse tools."
+            ),
         ),
     ]
 
