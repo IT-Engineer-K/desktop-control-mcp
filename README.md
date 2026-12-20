@@ -3,6 +3,9 @@
 Windows 環境向けのデスクトップ GUI 操作 MCP サーバーです。  
 MCP 対応エージェント（Antigravity 等）に、画面の取得・ウィンドウ操作・マウス／キーボード入力ツールを提供します。
 
+- [English README](./README.en.md)
+- [セキュリティ方針 (SECURITY.md)](./SECURITY.md)
+
 ## 提供ツール（全11種）
 
 - **画面・ウィンドウの把握**

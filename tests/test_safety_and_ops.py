@@ -85,10 +85,50 @@ def test_capture_screenshot_and_list_windows() -> None:
 
 def test_mcp_take_screenshot_tool_serialization() -> None:
     import asyncio
+
     from desktop_control_mcp import server
 
     result = asyncio.run(server.mcp.call_tool("take_screenshot", {"max_width": 640}))
     assert result is not None
+
+
+def test_mcp_tool_descriptions_and_errors_are_japanese(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+
+    from desktop_control_mcp import server
+
+    tools = asyncio.run(server.mcp.list_tools())
+    expected_names = {
+        "get_status",
+        "resume_control",
+        "take_screenshot",
+        "list_windows",
+        "focus_window",
+        "mouse_move",
+        "mouse_click",
+        "mouse_drag",
+        "mouse_scroll",
+        "type_text",
+        "press_hotkey",
+    }
+    tool_map = {tool.name: tool for tool in tools}
+    assert set(tool_map) == expected_names
+    for name, tool in tool_map.items():
+        desc = tool.description or ""
+        assert any("\u3040" <= ch <= "\u9fff" for ch in desc), f"{name} description must contain Japanese: {desc}"
+
+    monkeypatch.setattr(server, "_last_screenshot_meta", None)
+    with pytest.raises(ValueError, match="スクリーンショット"):
+        server._resolve_coords(10, 20, coord_space="screenshot")
+
+    with pytest.raises(ValueError, match="coord_space"):
+        server._resolve_coords(10, 20, coord_space="invalid")
+
+    with pytest.raises(ValueError, match="button"):
+        server.mouse_click(10, 20, button="invalid")
+
+    with pytest.raises(ValueError, match="button"):
+        server.mouse_drag(10, 20, 30, 40, button="invalid")
 
 
 def test_generate_curved_path_arcs_and_clamps() -> None:

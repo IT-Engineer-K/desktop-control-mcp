@@ -1,4 +1,4 @@
-"""FastMCP server exposing Windows desktop GUI control tools with ESC stop and visual overlay."""
+"""ESC 緊急停止と視覚オーバーレイを備えた Windows デスクトップ GUI 操作 FastMCP サーバー。"""
 
 from __future__ import annotations
 
@@ -12,17 +12,21 @@ from mcp.server.fastmcp import FastMCP
 from mcp.types import ImageContent, TextContent
 
 from .overlay import VisualOverlay
-from .safety import EmergencyStopError, SafetyController
+from .safety import SafetyController
 from .windows_ops import (
     capture_screenshot,
     enable_dpi_awareness,
-    focus_window as win_focus_window,
     get_screen_size,
-    list_windows as win_list_windows,
     smooth_drag_checked,
     smooth_move_checked,
     type_text_unicode,
     validate_hotkey,
+)
+from .windows_ops import (
+    focus_window as win_focus_window,
+)
+from .windows_ops import (
+    list_windows as win_list_windows,
 )
 
 enable_dpi_awareness()
@@ -54,18 +58,18 @@ def _resolve_coords(x: int, y: int, coord_space: str = "screen") -> tuple[int, i
     if coord_space == "screenshot":
         if _last_screenshot_meta is None:
             raise ValueError(
-                "No screenshot metadata available. Call take_screenshot() before using coord_space='screenshot'."
+                "スクリーンショットのメタデータがありません。coord_space='screenshot' を使う前に take_screenshot() を実行してください。"
             )
         scale = float(_last_screenshot_meta.get("scale_factor", 1.0))
         if scale <= 0:
             scale = 1.0
-        return _clamp_coords(int(round(x / scale)), int(round(y / scale)))
-    raise ValueError("coord_space must be 'screen' or 'screenshot'.")
+        return _clamp_coords(round(x / scale), round(y / scale))
+    raise ValueError("coord_space には 'screen' または 'screenshot' を指定してください。")
 
 
 @mcp.tool()
 def get_status() -> dict[str, Any]:
-    """Return screen dimensions, ESC emergency stop state, overlay status, and audit log path."""
+    """画面解像度・カーソル位置・ESC 緊急停止状態・オーバーレイ状態・監査ログ出力先を返します。"""
     w, h = get_screen_size()
     pos = pyautogui.position()
     return {
@@ -80,7 +84,7 @@ def get_status() -> dict[str, Any]:
 
 @mcp.tool()
 def resume_control() -> dict[str, Any]:
-    """Clear the ESC emergency stop state after the user confirms it is safe to resume."""
+    """安全に再開できることを利用者が確認したうえで、ESC 緊急停止ロックを解除します。"""
     result = safety.resume()
     overlay.hide()
     return result
@@ -88,7 +92,7 @@ def resume_control() -> dict[str, Any]:
 
 @mcp.tool()
 def take_screenshot(max_width: int = 1280) -> list[ImageContent | TextContent]:
-    """Capture the primary desktop screen and return an image plus coordinate metadata."""
+    """プライマリディスプレイのスクリーンショットを取得し、画像と座標メタデータを返します。"""
     global _last_screenshot_meta
     png_bytes, meta = capture_screenshot(max_width=max_width)
     _last_screenshot_meta = meta
@@ -99,11 +103,11 @@ def take_screenshot(max_width: int = 1280) -> list[ImageContent | TextContent]:
         TextContent(
             type="text",
             text=(
-                f"Screen: {meta['screen_width']}x{meta['screen_height']} "
-                f"(returned image: {meta['image_width']}x{meta['image_height']}, "
-                f"scale={meta['scale_factor']}). "
-                "Use coord_space='screenshot' to pass coordinates directly from this image, "
-                "or coord_space='screen' for actual screen coordinates."
+                f"画面解像度: {meta['screen_width']}x{meta['screen_height']} "
+                f"(返却画像: {meta['image_width']}x{meta['image_height']}, "
+                f"scale={meta['scale_factor']})。"
+                "この画像の座標をそのまま渡す場合は coord_space='screenshot' を、"
+                "実画面座標を渡す場合は coord_space='screen' を指定してください。"
             ),
         ),
     ]
@@ -111,7 +115,7 @@ def take_screenshot(max_width: int = 1280) -> list[ImageContent | TextContent]:
 
 @mcp.tool()
 def list_windows() -> list[dict[str, Any]]:
-    """List visible top-level windows with titles, coordinates, and active status."""
+    """表示中のトップレベルウィンドウ一覧（タイトル・座標・アクティブ状態）を返します。"""
     windows = win_list_windows()
     safety.log_action("list_windows", {"count": len(windows)})
     return windows
@@ -119,7 +123,7 @@ def list_windows() -> list[dict[str, Any]]:
 
 @mcp.tool()
 def focus_window(title_substring: str) -> dict[str, Any]:
-    """Bring the first visible window matching title_substring to the foreground."""
+    """タイトルに title_substring を含む最初の表示中ウィンドウを前面に表示します。"""
     safety.assert_ready()
     overlay.show_active(f"focus: {title_substring}")
     res = win_focus_window(title_substring)
@@ -129,7 +133,7 @@ def focus_window(title_substring: str) -> dict[str, Any]:
 
 @mcp.tool()
 def mouse_move(x: int, y: int, duration: float = 0.35, coord_space: str = "screen") -> dict[str, Any]:
-    """Move the mouse cursor smoothly along a curve to (x, y). coord_space: 'screen' | 'screenshot'."""
+    """カーソルを滑らかな曲線軌道で (x, y) へ移動します。coord_space には 'screen' または 'screenshot' を指定します。"""
     cx, cy = _resolve_coords(x, y, coord_space=coord_space)
     overlay.reset_trail()
     overlay.show_active(f"move ({cx}, {cy})")
@@ -153,9 +157,9 @@ def mouse_click(
     move_duration: float = 0.3,
     coord_space: str = "screen",
 ) -> dict[str, Any]:
-    """Move smoothly along a curve to (x, y) and click. coord_space: 'screen' | 'screenshot'."""
+    """滑らかな曲線軌道で (x, y) へ移動してクリックします。coord_space には 'screen' または 'screenshot' を指定します。"""
     if button not in {"left", "right", "middle"}:
-        raise ValueError("button must be 'left', 'right', or 'middle'.")
+        raise ValueError("button には 'left'、'right'、または 'middle' を指定してください。")
     clicks = max(1, min(int(clicks), 3))
     cx, cy = _resolve_coords(x, y, coord_space=coord_space)
     overlay.reset_trail()
@@ -187,9 +191,9 @@ def mouse_drag(
     button: str = "left",
     coord_space: str = "screen",
 ) -> dict[str, Any]:
-    """Drag smoothly along a curve from (start_x, start_y) to (end_x, end_y)."""
+    """(start_x, start_y) から (end_x, end_y) へ滑らかな曲線軌道でドラッグします。"""
     if button not in {"left", "right", "middle"}:
-        raise ValueError("button must be 'left', 'right', or 'middle'.")
+        raise ValueError("button には 'left'、'right'、または 'middle' を指定してください。")
     sx, sy = _resolve_coords(start_x, start_y, coord_space=coord_space)
     ex, ey = _resolve_coords(end_x, end_y, coord_space=coord_space)
     overlay.reset_trail()
@@ -225,7 +229,7 @@ def mouse_scroll(
     y: int | None = None,
     coord_space: str = "screen",
 ) -> dict[str, Any]:
-    """Scroll vertically (positive = up, negative = down), optionally moving to (x, y) first."""
+    """縦方向にスクロールします（clicks が正で上方向、負で下方向）。x と y を両方指定した場合は先にその座標へ移動します。"""
     safety.assert_ready()
     if x is not None and y is not None:
         cx, cy = _resolve_coords(x, y, coord_space=coord_space)
@@ -243,18 +247,18 @@ def mouse_scroll(
 
 @mcp.tool()
 def type_text(text: str, press_enter: bool = False) -> dict[str, Any]:
-    """Type text (supports Japanese/Unicode via clipboard restoration). Audit log stores length only."""
+    """テキストを入力します（クリップボード復元により日本語／Unicode に対応）。監査ログには文字数と Enter 押下有無のみを記録します。"""
     safety.assert_ready()
     overlay.show_active(f"type ({len(text)} chars)")
     type_text_unicode(text, press_enter=press_enter, safety=safety)
-    # Log length only to avoid persisting sensitive inputs in local audit logs.
+    # 機密入力の保存を避けるため、ローカル監査ログには文字数のみを記録する。
     safety.log_action("type_text", {"length": len(text), "press_enter": press_enter})
     return {"typed_length": len(text), "press_enter": press_enter}
 
 
 @mcp.tool()
 def press_hotkey(keys: list[str]) -> dict[str, Any]:
-    """Press a key combination such as ['ctrl', 'c'] or ['alt', 'tab']. Dangerous OS hotkeys are blocked."""
+    """['ctrl', 'c'] や ['alt', 'tab'] のようなキーの組み合わせを実行します。危険な OS ショートカットはブロックされます。"""
     normalized = validate_hotkey(keys)
     safety.assert_ready()
     overlay.show_active(f"hotkey {'+'.join(normalized)}")
